@@ -11,7 +11,7 @@
             box-sizing: border-box;
         }
 
-            {
+        body {
             margin: 0;
             min-height: 100vh;
             padding: 25px;
@@ -104,11 +104,10 @@
             color: #7189a8;
         }
     </style>
-
 </head>
 
+<body>
 
-<>
     <div class="container">
 
         <h1>🎧 Classroom Audio</h1>
@@ -133,8 +132,125 @@
 
     </div>
 
-    <!-- Keep your existing JavaScript below this line -->
-</>
+    <script>
+        const SERVER_IP = "10.149.171.27";
+        const WHEP_URL = `http://${SERVER_IP}:8889/classroom/whep`;
 
+        const connectButton = document.getElementById("connect");
+        const disconnectButton = document.getElementById("disconnect");
+        const statusText = document.getElementById("status");
+        const audio = document.getElementById("audio");
+
+        let peer = null;
+        let sessionUrl = null;
+
+        function waitForIceGathering(pc) {
+            return new Promise(resolve => {
+                if (pc.iceGatheringState === "complete") {
+                    resolve();
+                    return;
+                }
+
+                pc.addEventListener("icegatheringstatechange", () => {
+                    if (pc.iceGatheringState === "complete") {
+                        resolve();
+                    }
+                });
+            });
+        }
+
+        connectButton.onclick = async () => {
+            try {
+                connectButton.disabled = true;
+                statusText.textContent = "Connecting to teacher...";
+
+                peer = new RTCPeerConnection();
+
+                peer.addTransceiver("audio", {
+                    direction: "recvonly"
+                });
+
+                peer.ontrack = event => {
+                    audio.srcObject = event.streams[0];
+
+                    audio.play().catch(() => {
+                        statusText.textContent = "Tap Play on the audio player.";
+                    });
+                };
+
+                const offer = await peer.createOffer();
+
+                await peer.setLocalDescription(offer);
+
+                await waitForIceGathering(peer);
+
+                const response = await fetch(WHEP_URL, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/sdp"
+                    },
+                    body: peer.localDescription.sdp
+                });
+
+                if (!response.ok) {
+                    throw new Error("Server error: " + response.status);
+                }
+
+                sessionUrl = response.headers.get("Location");
+
+                const answer = await response.text();
+
+                await peer.setRemoteDescription({
+                    type: "answer",
+                    sdp: answer
+                });
+
+                statusText.textContent = "Connected. Waiting for teacher audio...";
+                disconnectButton.disabled = false;
+
+            } catch (error) {
+                statusText.textContent = "Error: " + error.message;
+
+                if (peer) {
+                    peer.close();
+                    peer = null;
+                }
+
+                connectButton.disabled = false;
+            }
+        };
+
+        disconnectButton.onclick = async () => {
+
+            if (peer) {
+                peer.close();
+                peer = null;
+            }
+
+            audio.srcObject = null;
+
+            if (sessionUrl) {
+                try {
+                    const url = new URL(sessionUrl, WHEP_URL);
+
+                    await fetch(url.href, {
+                        method: "DELETE"
+                    });
+
+                } catch (error) {
+                    console.log(error);
+                }
+
+                sessionUrl = null;
+            }
+
+            statusText.textContent = "Disconnected";
+
+            connectButton.disabled = false;
+            disconnectButton.disabled = true;
+        };
+    </script>
+
+</body>
 
 </html>

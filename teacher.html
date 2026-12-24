@@ -100,12 +100,11 @@
             color: #7189a8;
         }
     </style>
-
 </head>
 
 <body>
-    <div class="container">
 
+    <div class="container">
         <h1>🎤 Classroom Audio</h1>
         <p class="subtitle">TEACHER CONTROL PANEL</p>
 
@@ -123,11 +122,130 @@
         <p class="footer">
             WIRELESS CLASSROOM COMMUNICATION SYSTEM
         </p>
-
     </div>
 
-    <!-- Keep your existing JavaScript below this line -->
-</body>
+    <script>
+        const SERVER_IP = "10.149.171.27";
+        const WHIP_URL = `http://${SERVER_IP}:8889/classroom/whip`;
 
+        const startButton = document.getElementById("start");
+        const stopButton = document.getElementById("stop");
+        const statusText = document.getElementById("status");
+
+        let microphone = null;
+        let peer = null;
+        let sessionUrl = null;
+
+        function waitForIceGathering(pc) {
+            return new Promise(resolve => {
+                if (pc.iceGatheringState === "complete") {
+                    resolve();
+                    return;
+                }
+
+                pc.addEventListener("icegatheringstatechange", () => {
+                    if (pc.iceGatheringState === "complete") {
+                        resolve();
+                    }
+                });
+            });
+        }
+
+        startButton.onclick = async () => {
+            try {
+                startButton.disabled = true;
+                statusText.textContent = "Requesting microphone...";
+
+                microphone = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    }
+                });
+
+                peer = new RTCPeerConnection();
+
+                microphone.getTracks().forEach(track => {
+                    peer.addTrack(track, microphone);
+                });
+
+                statusText.textContent = "Connecting to audio server...";
+
+                const offer = await peer.createOffer();
+                await peer.setLocalDescription(offer);
+
+                await waitForIceGathering(peer);
+
+                const response = await fetch(WHIP_URL, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/sdp"
+                    },
+                    body: peer.localDescription.sdp
+                });
+
+                if (!response.ok) {
+                    throw new Error("Server error: " + response.status);
+                }
+
+                sessionUrl = response.headers.get("Location");
+
+                const answer = await response.text();
+
+                await peer.setRemoteDescription({
+                    type: "answer",
+                    sdp: answer
+                });
+
+                statusText.textContent = "LIVE AUDIO IS ON";
+                stopButton.disabled = false;
+
+            } catch (error) {
+                statusText.textContent = "Error: " + error.message;
+
+                if (microphone) {
+                    microphone.getTracks().forEach(track => track.stop());
+                    microphone = null;
+                }
+
+                if (peer) {
+                    peer.close();
+                    peer = null;
+                }
+
+                startButton.disabled = false;
+            }
+        };
+
+        stopButton.onclick = async () => {
+            if (microphone) {
+                microphone.getTracks().forEach(track => track.stop());
+                microphone = null;
+            }
+
+            if (peer) {
+                peer.close();
+                peer = null;
+            }
+
+            if (sessionUrl) {
+                try {
+                    const url = new URL(sessionUrl, WHIP_URL);
+                    await fetch(url.href, { method: "DELETE" });
+                } catch (error) {
+                    console.log(error);
+                }
+
+                sessionUrl = null;
+            }
+
+            statusText.textContent = "Live Audio Stopped";
+            startButton.disabled = false;
+            stopButton.disabled = true;
+        };
+    </script>
+
+</body>
 
 </html>
